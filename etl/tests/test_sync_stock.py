@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import etl.sync.stock as _st
 from etl.sync.stock import (
     _build_expo_where,
     _build_traspasos_where,
@@ -27,6 +28,11 @@ from etl.sync.stock import (
     sync_stock,
     sync_traspasos,
 )
+
+
+def _gen(rows):
+    """A real generator (has .close()), like `safe_fetch_streaming` returns."""
+    yield from rows
 
 
 # ---------------------------------------------------------------------------
@@ -255,11 +261,13 @@ class TestStoreCodeValidation:
                 "etl.sync.stock._get_store_codes",
                 return_value=["valid_104", "bad code!", "104/169"],
             ),
-            patch("etl.sync.stock.safe_fetch", return_value=[]) as mock_fetch,
+            patch(
+                "etl.sync.stock.safe_fetch_streaming", return_value=(0, _gen([]))
+            ) as mock_fetch,
         ):
             sync_stock(conn_4d, conn_pg, since=None)
 
-        # safe_fetch should only be called for valid store codes (valid_104, 104/169)
+        # safe_fetch_streaming should only be called for valid store codes (valid_104, 104/169)
         call_sqls = [call.args[1] for call in mock_fetch.call_args_list]
         assert any("valid_104" in s for s in call_sqls)
         assert any("104/169" in s for s in call_sqls)
@@ -610,7 +618,10 @@ class TestSyncStockSkipsInvalidRows:
             patch("etl.sync.stock._count_expo", return_value=3),
             patch("etl.sync.stock._build_expo_where", return_value=""),
             patch("etl.sync.stock._get_store_codes", return_value=["104"]),
-            patch("etl.sync.stock.safe_fetch", return_value=rows),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming",
+                return_value=(len(rows), _gen(rows)),
+            ),
             patch(
                 "etl.sync.stock.upsert", side_effect=lambda c, t, rs, pk_cols: len(rs)
             ) as mock_upsert,
@@ -636,13 +647,227 @@ class TestSyncStockSkipsInvalidRows:
             patch("etl.sync.stock._count_expo", return_value=1),
             patch("etl.sync.stock._build_expo_where", return_value=""),
             patch("etl.sync.stock._get_store_codes", return_value=["104"]),
-            patch("etl.sync.stock.safe_fetch", return_value=rows),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming",
+                return_value=(len(rows), _gen(rows)),
+            ),
             patch("etl.sync.stock.upsert") as mock_upsert,
         ):
             total = sync_stock(conn_4d, conn_pg, since=None)
 
         assert total == 0
         mock_upsert.assert_not_called()
+
+
+class TestSyncStockChunked:
+    """sync_stock reads each store in chunks and upserts in bounded batches."""
+
+    @staticmethod
+    def _rows(n: int) -> list[dict]:
+        rows = []
+        for k in range(n):
+            row: dict = {
+                "codigo": f"A{k}",
+                "tiendacodigo": f"104/{k}",
+                "tienda": "104",
+                "ccstock": 1.0,
+                "ststock": 1.0,
+                "fechamodifica": None,
+            }
+            for i in range(1, 35):
+                row[f"talla{i}"] = f"T{i}" if i <= 2 else None  # 2 normalized rows
+                row[f"stock{i}"] = 1 if i <= 2 else None
+            rows.append(row)
+        return rows
+
+    def test_upserts_are_bounded_and_complete(self):
+        import etl.sync.stock as st
+
+        rows = self._rows(7)  # 14 normalized rows
+        seen: list[list[dict]] = []
+
+        def fake_upsert(c, t, rs, pk_cols):
+            seen.append(list(rs))
+            return len(rs)
+
+        with (
+            patch.object(st, "_PG_BATCH", 5),
+            patch("etl.sync.stock._count_expo", return_value=7),
+            patch("etl.sync.stock._get_store_codes", return_value=["104"]),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming",
+                return_value=(7, _gen(rows)),
+            ),
+            patch("etl.sync.stock.upsert", side_effect=fake_upsert),
+        ):
+            total = sync_stock(MagicMock(), MagicMock(), since=None)
+
+        assert total == 14
+        # Never more than one batch plus one source row's expansion in memory
+        # (one source row expands to up to 34 sizes, so the bound is
+        # _PG_BATCH + 33).
+        assert max(len(b) for b in seen) <= 5 + 33
+        assert sum(len(b) for b in seen) == 14
+        keys = [(r["codigo"], r["talla"]) for b in seen for r in b]
+        assert len(keys) == len(set(keys)) == 14
+
+    def test_reads_via_streaming_with_small_chunk(self):
+        with (
+            patch("etl.sync.stock._count_expo", return_value=0),
+            patch("etl.sync.stock._get_store_codes", return_value=["104"]),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming", return_value=(0, _gen([]))
+            ) as mf,
+        ):
+            sync_stock(MagicMock(), MagicMock(), since=None)
+        assert mf.call_args.kwargs["chunk_size"] <= 5000
+
+
+# ---------------------------------------------------------------------------
+# Real chunking: a fake 4D cursor through the real safe_fetch_streaming
+# ---------------------------------------------------------------------------
+
+_COLS = [c.lower() for c in _st._EXPO_COLUMNS.split(", ")]
+
+
+class _FakeCursor:
+    def __init__(self, tuples):
+        self.rowcount = len(tuples)
+        self._t = list(tuples)
+        self._i = 0
+        self.description = [(c.encode(),) for c in _COLS]
+        self.cerrado = False
+
+    def execute(self, _sql):
+        pass
+
+    def fetchone(self):
+        if self._i >= len(self._t):
+            return None
+        self._i += 1
+        return self._t[self._i - 1]
+
+    def close(self):
+        self.cerrado = True
+
+
+def _tuple(codigo: str, store: str = "104", ntallas: int = 1):
+    d: dict = dict.fromkeys(_COLS)
+    d.update(codigo=codigo, tiendacodigo=f"{store}/{codigo}", tienda=store)
+    for i in range(1, ntallas + 1):
+        d[f"talla{i}"] = f"T{i}"
+        d[f"stock{i}"] = 1
+    return tuple(d[c] for c in _COLS)
+
+
+def _make_conn(per_store):
+    """A conn whose .cursor() returns a fresh per-store cursor on execute."""
+    conn = MagicMock()
+    cursors: list[_FakeCursor] = []
+
+    def make_cursor():
+        holder = MagicMock()
+
+        def ex(sql):
+            code = re.search(r"Tienda = '([^']+)'", sql).group(1)
+            real = _FakeCursor(per_store[code])
+            cursors.append(real)
+            holder._real = real
+            holder.rowcount = real.rowcount
+            holder.description = real.description
+            holder.fetchone.side_effect = real.fetchone
+            holder.close.side_effect = real.close
+
+        holder.execute.side_effect = ex
+        return holder
+
+    conn.cursor.side_effect = make_cursor
+    return conn, cursors
+
+
+class TestSyncStockRealChunking:
+    def _run(self, per_store, *, batch=5, chunk=2, upsert_fn=None, **extra):
+        conn, cursors = _make_conn(per_store)
+        seen: list[list[dict]] = []
+
+        def fake_upsert(c, t, rs, pk_cols):
+            if upsert_fn:
+                upsert_fn(rs)
+            seen.append(list(rs))
+            return len(rs)
+
+        with (
+            patch.object(_st, "_PG_BATCH", batch),
+            patch.object(_st, "_STREAM_CHUNK", chunk),
+            patch("etl.sync.stock._count_expo", return_value=1),
+            patch("etl.sync.stock._get_store_codes", return_value=list(per_store)),
+            patch("etl.sync.stock.upsert", side_effect=fake_upsert),
+            patch("etl.sync.stock.safe_fetch", **extra) as sf,
+        ):
+            try:
+                total = sync_stock(conn, MagicMock(), since=None)
+            except Exception:
+                self.cursors, self.seen, self.sf = cursors, seen, sf
+                raise
+        self.cursors, self.seen, self.sf = cursors, seen, sf
+        return total
+
+    def test_exact_multiple_of_batch_has_no_empty_trailing_upsert(self):
+        rows = [_tuple(f"A{i}") for i in range(10)]  # 10 normalized, batch 5
+        total = self._run({"104": rows})
+        assert total == 10
+        assert [len(b) for b in self.seen] == [5, 5]
+        assert all(c.cerrado for c in self.cursors)
+
+    def test_last_partial_batch_is_flushed(self):
+        rows = [_tuple(f"A{i}") for i in range(7)]
+        total = self._run({"104": rows})
+        assert total == 7
+        assert [len(b) for b in self.seen] == [5, 2]
+
+    def test_empty_store_closes_its_cursor(self):
+        total = self._run({"104": []})
+        assert total == 0
+        assert self.seen == []
+        assert len(self.cursors) == 1 and self.cursors[0].cerrado
+
+    def test_several_stores(self):
+        total = self._run(
+            {
+                "104": [_tuple(f"A{i}", "104") for i in range(3)],
+                "105": [],
+                "106": [_tuple(f"B{i}", "106") for i in range(6)],
+            }
+        )
+        assert total == 9
+        assert len(self.cursors) == 3 and all(c.cerrado for c in self.cursors)
+
+    def test_abort_mid_store_falls_back_to_safe_fetch(self):
+        # chunk=2: the first chunk is clean, the second contains an all-NULL
+        # row -> FetchAnomalyError after 2 rows were delivered.
+        bad = tuple(None for _ in _COLS)
+        rows = [_tuple("A0"), _tuple("A1"), bad, _tuple("A3")]
+        full = [dict(zip(_COLS, _tuple(f"A{i}"))) for i in range(4)]
+        total = self._run(
+            {"104": rows, "105": [_tuple("B0", "105")]},
+            batch=1,  # commit every row so earlier batches are already written
+            return_value=full,
+        )
+        self.sf.assert_called_once()
+        # The store is re-read whole (idempotent upsert), so the total counts the
+        # fallback's 4 rows + store 105's 1; the 2 rows written before the abort
+        # were committed (upsert calls) but are not double-counted.
+        assert total == 4 + 1
+        assert len(self.seen) == 2 + 4 + 1
+        assert all(c.cerrado for c in self.cursors)
+
+    def test_cursor_closed_when_upsert_raises(self):
+        def boom(_rs):
+            raise RuntimeError("pg down")
+
+        with pytest.raises(RuntimeError, match="pg down"):
+            self._run({"104": [_tuple(f"A{i}") for i in range(10)]}, upsert_fn=boom)
+        assert self.cursors[0].cerrado
 
 
 class TestMapTraspasoRowTalla:

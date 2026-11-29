@@ -152,6 +152,13 @@ services:
       OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_traceidratio}
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
       OTEL_LOG_LEVEL: ${OTEL_LOG_LEVEL:-info}
+      # psycopg2 auto-instrumentation OFF: it attaches the full SQL text
+      # (db.statement) to every span, and our multi-row INSERT ... VALUES
+      # batches are megabytes each. A 512-span export batch then exceeded the
+      # collector's 4 MiB gRPC limit ("RESOURCE_EXHAUSTED ... 6.7 MB vs
+      # 4194304", 421 failed exports since 11 Nov). The ETL's own manual spans
+      # (sync run, per table) are unaffected.
+      OTEL_PYTHON_DISABLED_INSTRUMENTATIONS: psycopg2
       ENVIRONMENT: ${ENVIRONMENT:-development}
     volumes:
       # Mount centralized config directory (read-only; ETL only reads config)

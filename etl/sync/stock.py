@@ -49,7 +49,12 @@ import re
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from etl.db.fourd import decode_signed_int16_word, safe_fetch
+from etl.db.fourd import (
+    FetchAnomalyError,
+    decode_signed_int16_word,
+    safe_fetch,
+    safe_fetch_streaming,
+)
 from etl.db.postgres import insert_ignore, upsert
 
 logger = logging.getLogger(__name__)
@@ -60,6 +65,11 @@ _SOURCE_BATCH = 1000
 
 # Number of normalized rows to upsert per PG call.
 _PG_BATCH = 5000
+
+# Source rows per chunk read from the 4D cursor in sync_stock. Wide rows (74
+# columns) make each source row expensive as a dict, so keep it far below the
+# 50_000 default of safe_fetch_streaming.
+_STREAM_CHUNK = 2000
 
 # Column pairs to unpivot.
 _MAX_TALLA = 34
@@ -234,12 +244,48 @@ def _get_store_codes(conn_4d) -> list[str]:
     return sorted(r["tienda"] for r in rows if r.get("tienda"))
 
 
+def _upsert_expo_rows(conn_pg, source_rows, store_code: str) -> tuple[int, int]:
+    """Normalize *source_rows* and upsert them in bounded batches.
+
+    Returns ``(normalized_rows_upserted, source_rows_skipped)``.
+    """
+    pg_buffer: list[dict] = []
+    skipped = 0
+    processed = 0
+    for src_row in source_rows:
+        try:
+            pg_buffer.extend(_normalize_expo_row(src_row))
+        except ValueError as exc:
+            skipped += 1
+            logger.warning(
+                "sync_stock: skipping invalid row in store %s: %s", store_code, exc
+            )
+        if len(pg_buffer) >= _PG_BATCH:
+            processed += upsert(
+                conn_pg,
+                "ps_stock_tienda",
+                pg_buffer,
+                pk_cols=["codigo", "tienda_codigo", "talla"],
+            )
+            pg_buffer = []
+    if pg_buffer:
+        processed += upsert(
+            conn_pg,
+            "ps_stock_tienda",
+            pg_buffer,
+            pk_cols=["codigo", "tienda_codigo", "talla"],
+        )
+    return processed, skipped
+
+
 def sync_stock(conn_4d, conn_pg, since: datetime | None = None) -> int:
     """Extract Exportaciones from 4D, normalize, and upsert into ps_stock_tienda.
 
-    Progressive approach: fetches one store at a time (~41K rows per store)
-    to avoid OOM on the full 2M-row table. Each store's data fits comfortably
-    in memory and is upserted immediately before moving to the next store.
+    Progressive approach: one store at a time, and within a store the 4D cursor
+    is read in chunks of _STREAM_CHUNK source rows (safe_fetch_streaming) and
+    upserted every _PG_BATCH normalized rows, so peak memory is bounded by the
+    chunk sizes and not by the store (or table) size. Each upsert commits, as
+    before; upserts are idempotent so a re-run after a failure is safe.
 
     For delta syncs (since is set), only rows modified after the date are fetched
     per store. For initial loads, all rows for each store are fetched.
@@ -287,40 +333,49 @@ def sync_stock(conn_4d, conn_pg, since: datetime | None = None) -> int:
             store_where = f"WHERE {store_filter}"
 
         sql = f"SELECT {_EXPO_COLUMNS} FROM Exportaciones {store_where}".strip()
-        store_rows = safe_fetch(conn_4d, sql)
+        # Lectura troceada (D-059): ni las tuplas crudas ni los dicts de una
+        # tienda entera (~40K filas x 74 columnas) conviven en memoria; solo un
+        # trozo de _STREAM_CHUNK filas de origen y un buffer de <= _PG_BATCH
+        # filas normalizadas. Los pasos completos morian en esta carga.
+        declaradas, source_rows = safe_fetch_streaming(
+            conn_4d, sql, chunk_size=_STREAM_CHUNK
+        )
 
-        if not store_rows:
-            continue
-
-        # Normalize and upsert this store's data. A row with a missing PK
-        # component (Codigo / TiendaCodigo) is logged and skipped — one corrupt
-        # source record must not abort the sync for all ~50 stores and stall
-        # the watermark in a permanent retry loop (issue #820).
-        pg_buffer: list[dict] = []
+        # A row with a missing PK component (Codigo / TiendaCodigo) is logged
+        # and skipped -- one corrupt source record must not abort the sync for
+        # all ~50 stores and stall the watermark in a permanent retry loop
+        # (issue #820).
         store_skipped = 0
-        for src_row in store_rows:
+        store_processed = 0
+        try:
             try:
-                pg_buffer.extend(_normalize_expo_row(src_row))
-            except ValueError as exc:
-                store_skipped += 1
+                store_processed, store_skipped = _upsert_expo_rows(
+                    conn_pg, source_rows, store_code
+                )
+            except FetchAnomalyError as exc:
+                # La lectura troceada aborta ante cualquier anomalia (no puede
+                # refetchear: las filas ya se entregaron). Una fila mala
+                # persistente haria fallar cada full en esta tienda y dejaria
+                # sin cargar las siguientes. Se relee SOLO esta tienda con
+                # `safe_fetch` (refetch por conexion limpia, descarta all_null,
+                # conserva NaN/Inf) -- el comportamiento de siempre y su
+                # memoria, solo la noche en que hace falta. Lo ya escrito de
+                # esta tienda se vuelve a escribir: el upsert es idempotente.
                 logger.warning(
-                    "sync_stock: skipping invalid row in store %s: %s",
+                    "sync_stock: store %s: lectura troceada abortada (%s); "
+                    "se relee la tienda con safe_fetch",
                     store_code,
                     exc,
                 )
+                source_rows.close()
+                rows = safe_fetch(conn_4d, sql)
+                store_processed, store_skipped = _upsert_expo_rows(
+                    conn_pg, iter(rows), store_code
+                )
+                del rows
+        finally:
+            source_rows.close()
         total_skipped += store_skipped
-
-        # Upsert in batches
-        store_processed = 0
-        for i in range(0, len(pg_buffer), _PG_BATCH):
-            chunk = pg_buffer[i : i + _PG_BATCH]
-            attempted = upsert(
-                conn_pg,
-                "ps_stock_tienda",
-                chunk,
-                pk_cols=["codigo", "tienda_codigo", "talla"],
-            )
-            store_processed += attempted
 
         total_processed += store_processed
         logger.info(
@@ -328,7 +383,7 @@ def sync_stock(conn_4d, conn_pg, since: datetime | None = None) -> int:
             store_code,
             store_idx + 1,
             len(stores),
-            len(store_rows),
+            declaradas,
             store_processed,
             total_processed,
         )

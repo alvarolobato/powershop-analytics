@@ -183,6 +183,13 @@ services:
       # just container stdout (which has no shipper on this host).
       OTEL_LOGS_EXPORTER: otlp
       OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
+      # psycopg2 auto-instrumentation OFF: it attaches the full SQL text
+      # (db.statement) to every span, and our multi-row INSERT ... VALUES
+      # batches are megabytes each. A 512-span export batch then exceeded the
+      # collector's 4 MiB gRPC limit ("RESOURCE_EXHAUSTED ... 6.7 MB vs
+      # 4194304", 421 failed exports since 11 Nov). The ETL's own manual spans
+      # (sync run, per table) are unaffected.
+      OTEL_PYTHON_DISABLED_INSTRUMENTATIONS: psycopg2
     logging: *default-logging
     networks:
       - wren
