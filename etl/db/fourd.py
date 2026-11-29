@@ -577,10 +577,11 @@ def safe_fetch_streaming(
     ----------------------------------------
     Aqui una anomalia ABORTA en vez de refetchear y discriminar. No se puede
     "devolver el refetch en su lugar" cuando las filas ya se han entregado
-    aguas abajo. Y abortar es seguro justamente aqui, porque el unico consumidor
-    es `truncate_and_insert_streaming`, que trabaja en UNA transaccion: al
-    propagarse la excepcion se deshace la carga entera y la tabla se queda como
-    estaba.
+    aguas abajo. Con `truncate_and_insert_streaming` (una sola transaccion) el
+    abort deshace la carga entera y la tabla se queda como estaba; con
+    `sync_stock` (upsert por lotes, ya confirmados) los lotes anteriores quedan
+    escritos -- es idempotente -- y el llamador relee esa tienda con
+    `safe_fetch`.
 
     Ademas es la decision correcta a la luz de lo ocurrido: persistir lo dudoso
     es lo que hizo desaparecer el 43 % del catalogo el 2026-09-01. Las tablas
@@ -657,8 +658,9 @@ def safe_fetch_streaming(
                         f"anomala(s) en las posiciones {primero_abs}-{ultimo_abs} "
                         f"del resultado (trozo que empieza en {leidas}). "
                         f"En modo troceado no se refetchea -- las filas ya "
-                        f"entregadas no se pueden retirar -- asi que se aborta y "
-                        f"la transaccion de carga se deshace entera. "
+                        f"entregadas no se pueden retirar -- asi que se aborta; si la "
+                        f"carga era transaccional se deshace entera, y si era "
+                        f"por lotes los ya confirmados quedan escritos. "
                         f"SQL: {sql[:200]}"
                     )
                 for fila in _rows_to_dicts(columns, trozo, sql):
