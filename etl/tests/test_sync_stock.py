@@ -255,11 +255,13 @@ class TestStoreCodeValidation:
                 "etl.sync.stock._get_store_codes",
                 return_value=["valid_104", "bad code!", "104/169"],
             ),
-            patch("etl.sync.stock.safe_fetch", return_value=[]) as mock_fetch,
+            patch(
+                "etl.sync.stock.safe_fetch_streaming", return_value=(0, iter([]))
+            ) as mock_fetch,
         ):
             sync_stock(conn_4d, conn_pg, since=None)
 
-        # safe_fetch should only be called for valid store codes (valid_104, 104/169)
+        # safe_fetch_streaming should only be called for valid store codes (valid_104, 104/169)
         call_sqls = [call.args[1] for call in mock_fetch.call_args_list]
         assert any("valid_104" in s for s in call_sqls)
         assert any("104/169" in s for s in call_sqls)
@@ -610,7 +612,10 @@ class TestSyncStockSkipsInvalidRows:
             patch("etl.sync.stock._count_expo", return_value=3),
             patch("etl.sync.stock._build_expo_where", return_value=""),
             patch("etl.sync.stock._get_store_codes", return_value=["104"]),
-            patch("etl.sync.stock.safe_fetch", return_value=rows),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming",
+                return_value=(len(rows), iter(rows)),
+            ),
             patch(
                 "etl.sync.stock.upsert", side_effect=lambda c, t, rs, pk_cols: len(rs)
             ) as mock_upsert,
@@ -636,13 +641,78 @@ class TestSyncStockSkipsInvalidRows:
             patch("etl.sync.stock._count_expo", return_value=1),
             patch("etl.sync.stock._build_expo_where", return_value=""),
             patch("etl.sync.stock._get_store_codes", return_value=["104"]),
-            patch("etl.sync.stock.safe_fetch", return_value=rows),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming",
+                return_value=(len(rows), iter(rows)),
+            ),
             patch("etl.sync.stock.upsert") as mock_upsert,
         ):
             total = sync_stock(conn_4d, conn_pg, since=None)
 
         assert total == 0
         mock_upsert.assert_not_called()
+
+
+class TestSyncStockChunked:
+    """sync_stock reads each store in chunks and upserts in bounded batches."""
+
+    @staticmethod
+    def _rows(n: int) -> list[dict]:
+        rows = []
+        for k in range(n):
+            row: dict = {
+                "codigo": f"A{k}",
+                "tiendacodigo": f"104/{k}",
+                "tienda": "104",
+                "ccstock": 1.0,
+                "ststock": 1.0,
+                "fechamodifica": None,
+            }
+            for i in range(1, 35):
+                row[f"talla{i}"] = f"T{i}" if i <= 2 else None  # 2 normalized rows
+                row[f"stock{i}"] = 1 if i <= 2 else None
+            rows.append(row)
+        return rows
+
+    def test_upserts_are_bounded_and_complete(self):
+        import etl.sync.stock as st
+
+        rows = self._rows(7)  # 14 normalized rows
+        seen: list[list[dict]] = []
+
+        def fake_upsert(c, t, rs, pk_cols):
+            seen.append(list(rs))
+            return len(rs)
+
+        with (
+            patch.object(st, "_PG_BATCH", 5),
+            patch("etl.sync.stock._count_expo", return_value=7),
+            patch("etl.sync.stock._get_store_codes", return_value=["104"]),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming",
+                return_value=(7, iter(rows)),
+            ),
+            patch("etl.sync.stock.upsert", side_effect=fake_upsert),
+        ):
+            total = sync_stock(MagicMock(), MagicMock(), since=None)
+
+        assert total == 14
+        # Never more than one batch plus one source row's expansion in memory.
+        assert max(len(b) for b in seen) <= 5 + 1
+        assert sum(len(b) for b in seen) == 14
+        keys = [(r["codigo"], r["talla"]) for b in seen for r in b]
+        assert len(keys) == len(set(keys)) == 14
+
+    def test_reads_via_streaming_with_small_chunk(self):
+        with (
+            patch("etl.sync.stock._count_expo", return_value=0),
+            patch("etl.sync.stock._get_store_codes", return_value=["104"]),
+            patch(
+                "etl.sync.stock.safe_fetch_streaming", return_value=(0, iter([]))
+            ) as mf,
+        ):
+            sync_stock(MagicMock(), MagicMock(), since=None)
+        assert mf.call_args.kwargs["chunk_size"] <= 5000
 
 
 class TestMapTraspasoRowTalla:
