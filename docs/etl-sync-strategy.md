@@ -29,7 +29,7 @@ This document defines the sync strategy for each table in the ETL pipeline from 
 - **n_albaran/n_factura are NOT unique** — multiple documents can share the same number (different series). UNIQUE indexes and FK constraints on these fail.
 - **NUL byte padding** in 4D text fields — fixed-length fields come with `\x00` padding.
 - **p4d cursor.description returns bytes** — column names are `b'REGARTICULO'`, not str.
-- **TRUNCATE CASCADE needed** when FK constraints exist between full-refresh tables.
+- **No FK between `ps_*` tables, and no `TRUNCATE ... CASCADE`** (D-070). With FKs, a catalog full refresh cascade-wiped `ps_articulos`; an OOM between the two steps left it at 1 row for a day (2026-12-05, also 09-01 and 11-11).
 - **Full initial load time**: ~2.5 hours total (Ventas chain ~60 min, GC chain ~50 min, Stock ~67 min, rest ~15 min).
 
 ---

@@ -677,7 +677,9 @@ def truncate_and_insert_streaming(
 
     try:
         with conn.cursor() as cur:
-            cur.execute(f"TRUNCATE {tbl} CASCADE")
+            # Sin CASCADE (D-070): si alguien reintroduce una FK hacia esta
+            # tabla, el TRUNCATE falla a la vista en vez de vaciar la hija.
+            cur.execute(f"TRUNCATE {tbl}")
             total = 0
             # Un unico iterador consumido hacia delante. `islice(lista, i, ...)`
             # dentro de un bucle por indices re-escanea desde el principio en
@@ -824,7 +826,8 @@ def truncate_and_insert(
     restart_clause = (
         pgsql.SQL(" RESTART IDENTITY") if restart_identity else pgsql.SQL("")
     )
-    truncate_stmt = pgsql.SQL("TRUNCATE {tbl}{restart} CASCADE").format(
+    # Sin CASCADE (D-070): una FK reintroducida debe fallar, no vaciar la hija.
+    truncate_stmt = pgsql.SQL("TRUNCATE {tbl}{restart}").format(
         tbl=tbl_id, restart=restart_clause
     )
 

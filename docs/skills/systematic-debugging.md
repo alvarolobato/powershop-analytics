@@ -87,8 +87,8 @@ Symptom: "FAILED duration_ms=X: <error>"
 │   → Check: Are n_albaran/n_factura actually unique? (They're NOT)
 │
 ├── "cannot truncate a table referenced in a foreign key constraint"
-│   → FK blocks TRUNCATE
-│   → Fix: Use TRUNCATE ... CASCADE
+│   → Someone reintroduced an FK between ps_* tables
+│   → Fix: drop the FK (D-070). Never TRUNCATE ... CASCADE: it wipes the child
 │
 └── OOM / container killed
     → Table too large for single fetch (>2M rows)

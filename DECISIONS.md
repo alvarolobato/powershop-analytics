@@ -62,6 +62,7 @@
 | [D-067](docs/decisions/D-067-vigia-del-socket-de-4d.md) | Toda llamada bloqueante a p4d va dentro de `vigilar()`: si 4D cierra el socket, `frecv` gira para siempre al 100 % de CPU y congela todo el ETL. |
 | [D-068](docs/decisions/D-068-fotos-por-convencion-de-ruta.md) | Las fotos de artículo se resuelven por ruta derivada del código sobre un espejo local diario: sin tabla ni ETL. `Articulos.Path*`/`TieneImagen` no se usan: mienten. |
 | [D-069](docs/decisions/D-069-stock-troceado-y-sin-instrumentar-psycopg2.md) | `sync_stock` lee por trozos dentro de cada tienda; el ETL no instrumenta psycopg2 (SQL entero en los spans). |
+| [D-070](docs/decisions/D-070-espejo-sin-fk.md) | Ninguna tabla `ps_*` lleva FK hacia otra y el ETL trunca sin `CASCADE`: un fallo a medias vaciaba `ps_articulos`. |
 
 ## Dashboard App
 

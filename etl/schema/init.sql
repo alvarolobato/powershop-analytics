@@ -1220,72 +1220,23 @@ CREATE INDEX IF NOT EXISTS idx_gla_numalbaran ON ps_gc_lin_albarane(num_albaran)
 CREATE INDEX IF NOT EXISTS idx_glf_codigo     ON ps_gc_lin_facturas(codigo);
 
 -- ============================================================
--- Foreign key constraints (idempotent, NOT VALID DEFERRABLE)
--- NOT VALID: skips validation of existing rows (safe for pre-loaded data).
--- DEFERRABLE INITIALLY DEFERRED: checked at transaction end, not per-statement.
+-- Sin claves foraneas entre tablas ps_* (D-070)
 -- ============================================================
-
-DO $$
-BEGIN
-  -- Retail sales FK constraints intentionally omitted.
-  -- lineas_ventas/pagos_ventas → ps_ventas FKs cause sync failures on timing
-  -- races: a new Venta created between the ventas sync and the lineas_ventas sync
-  -- is not yet in ps_ventas when lineas_ventas commits, triggering a violation.
-  -- This is an analytics read-only mirror; FK integrity is enforced by the source
-  -- (4D). The next ventas delta sync will pick up any temporarily-orphaned rows.
-  -- Drop existing constraints if present (migration).
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_lv_ventas') THEN
-    ALTER TABLE ps_lineas_ventas DROP CONSTRAINT fk_lv_ventas;
-  END IF;
-  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_pv_ventas') THEN
-    ALTER TABLE ps_pagos_ventas DROP CONSTRAINT fk_pv_ventas;
-  END IF;
-
-  -- Product hierarchy
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_art_familia') THEN
-    ALTER TABLE ps_articulos ADD CONSTRAINT fk_art_familia
-      FOREIGN KEY (num_familia) REFERENCES ps_familias(reg_familia)
-      NOT VALID DEFERRABLE INITIALLY DEFERRED;
-  END IF;
-
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_art_depto') THEN
-    ALTER TABLE ps_articulos ADD CONSTRAINT fk_art_depto
-      FOREIGN KEY (num_departament) REFERENCES ps_departamentos(reg_departament)
-      NOT VALID DEFERRABLE INITIALLY DEFERRED;
-  END IF;
-
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_art_color') THEN
-    ALTER TABLE ps_articulos ADD CONSTRAINT fk_art_color
-      FOREIGN KEY (num_color) REFERENCES ps_colores(reg_color)
-      NOT VALID DEFERRABLE INITIALLY DEFERRED;
-  END IF;
-
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_art_temp') THEN
-    ALTER TABLE ps_articulos ADD CONSTRAINT fk_art_temp
-      FOREIGN KEY (num_temporada) REFERENCES ps_temporadas(reg_temporada)
-      NOT VALID DEFERRABLE INITIALLY DEFERRED;
-  END IF;
-
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_art_marca') THEN
-    ALTER TABLE ps_articulos ADD CONSTRAINT fk_art_marca
-      FOREIGN KEY (num_marca) REFERENCES ps_marcas(reg_marca)
-      NOT VALID DEFERRABLE INITIALLY DEFERRED;
-  END IF;
-
-  -- Wholesale: line→header relations exist (lin_albarane.num_albaran →
-  -- albaranes.reg_albaran, lin_facturas.num_factura → facturas.reg_factura),
-  -- but explicit FK constraints are intentionally omitted — same timing-race
-  -- rationale as retail sales above (header may sync after first line batch).
-  -- The visible-number indexes (idx_alb_nalbaran, idx_fac_nfactura) accelerate
-  -- queries by document number; n_albaran / n_factura are NOT join targets.
-
-  -- Purchasing
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_lc_compras') THEN
-    ALTER TABLE ps_lineas_compras ADD CONSTRAINT fk_lc_compras
-      FOREIGN KEY (num_pedido) REFERENCES ps_compras(reg_pedido)
-      NOT VALID DEFERRABLE INITIALLY DEFERRED;
-  END IF;
-END $$;
+-- El espejo no lleva FK. Las que hubo (articulos -> 5 catalogos, lineas_compras
+-- -> compras, lineas/pagos_ventas -> ventas) no protegian nada -- la
+-- integridad la garantiza 4D y eran NOT VALID -- pero convertian cada
+-- `TRUNCATE ... CASCADE` del full refresh de la tabla padre en un vaciado de
+-- la hija. El 5-dic-2026 el ETL murio por OOM justo despues de `catalogos`:
+-- ps_articulos quedo vacia y los deltas horarios solo repusieron una fila.
+-- Ya habia pasado el 1-sep y el 11-nov. Se borran aqui y no vuelven.
+ALTER TABLE ps_articulos      DROP CONSTRAINT IF EXISTS fk_art_familia;
+ALTER TABLE ps_articulos      DROP CONSTRAINT IF EXISTS fk_art_depto;
+ALTER TABLE ps_articulos      DROP CONSTRAINT IF EXISTS fk_art_color;
+ALTER TABLE ps_articulos      DROP CONSTRAINT IF EXISTS fk_art_temp;
+ALTER TABLE ps_articulos      DROP CONSTRAINT IF EXISTS fk_art_marca;
+ALTER TABLE ps_lineas_compras DROP CONSTRAINT IF EXISTS fk_lc_compras;
+ALTER TABLE ps_lineas_ventas  DROP CONSTRAINT IF EXISTS fk_lv_ventas;
+ALTER TABLE ps_pagos_ventas   DROP CONSTRAINT IF EXISTS fk_pv_ventas;
 
 -- (Backfill migration removed — chat_messages_* columns dropped above.
 --  Conversation history lives exclusively in conversation_messages.)
