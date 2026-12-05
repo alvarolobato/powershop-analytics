@@ -115,8 +115,7 @@ def test_sync_order():
         run_full_sync(conn_4d, conn_pg)
 
     expected_order = [
-        # Catalog — catalogos first so TRUNCATE CASCADE on catalog tables
-        # doesn't wipe ps_articulos (which FKs into all five catalogs).
+        # Catalog — catalogos first (orden historico; sin FK desde D-070).
         "sync_catalogos",
         "sync_articulos",
         # Masters

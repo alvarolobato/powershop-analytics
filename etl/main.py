@@ -1047,9 +1047,9 @@ def run_full_sync(
         # ------------------------------------------------------------------
         # 1. Catalog (full refresh, no watermark) — full-runs only
         # ------------------------------------------------------------------
-        # Load catalogos BEFORE articulos: truncate_and_insert uses TRUNCATE ...
-        # CASCADE, and ps_articulos has FKs to all five catalog tables.  If
-        # articulos ran first, the next catalog truncate would cascade-wipe it.
+        # El espejo no tiene FK entre tablas ps_* (D-070): el TRUNCATE ... CASCADE
+        # de los catalogos ya no arrastra ps_articulos. Con las FK, un OOM entre
+        # catalogos y articulos dejaba ps_articulos vacia hasta el siguiente full.
         _s("catalogos", _run_sync_catalogos)
         # articulos is delta-capable — runs every hour AND every full-refresh.
         _s("articulos", sync_articulos, wm=True)
