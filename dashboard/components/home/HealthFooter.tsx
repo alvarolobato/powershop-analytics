@@ -13,8 +13,8 @@ export function HealthFooter({ health }: HealthFooterProps) {
 
   return (
     <footer
+      className="home-footer"
       style={{
-        margin: "0 24px 24px",
         padding: "10px 16px",
         background: "var(--bg-2)",
         borderRadius: 8,

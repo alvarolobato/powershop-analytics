@@ -103,15 +103,12 @@ export function HeroToday({ hero, asOf }: HeroTodayProps) {
 
   return (
     <div
+      className="home-hero"
       style={{
-        margin: "0 24px 18px",
         background: "var(--bg-1)",
         border: "1px solid var(--border)",
         borderRadius: 12,
-        padding: 24,
         display: "grid",
-        gridTemplateColumns: "minmax(280px,1fr) 2.4fr",
-        gap: 32,
         alignItems: "stretch",
       }}
       data-testid="hero-today"
@@ -252,7 +249,7 @@ export function HeroToday({ hero, asOf }: HeroTodayProps) {
           </span>
         </div>
       ) : (
-      <div style={{ position: "relative" }}>
+      <div style={{ position: "relative", minWidth: 0 }}>
         {/* Chart header */}
         <div
           style={{

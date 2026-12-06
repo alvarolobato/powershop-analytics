@@ -35,6 +35,8 @@ function sparkColor(store: Store): string {
 }
 
 const COL_TEMPLATE = "32px 60px 1fr 110px 70px 80px 70px 80px 80px 70px 56px 100px";
+// Fixed columns + gaps + row padding come to ~970px; the rest is for the name.
+const TABLE_MIN_WIDTH = 1120;
 const HEADER_COLS = ["#", "Cód", "Tienda", "Ventas hoy", "Tickets", "Tk medio", "% Devol", "vs media", "vs año ant", "Margen", "Racha", "Últ. 7 días"];
 
 const outlineLink: React.CSSProperties = {
@@ -91,6 +93,10 @@ export function TopStoresTable({ stores, inactiveStores, networkReturnRate }: To
         </a>
       </div>
 
+      {/* 12 fixed columns don't fit a phone: the grid scrolls sideways inside
+          the card instead of pushing the whole page wider. */}
+      <div style={{ overflowX: "auto" }} data-testid="top-stores-scroll">
+      <div style={{ minWidth: TABLE_MIN_WIDTH }}>
       {/* Table headers */}
       <div
         style={{
@@ -359,6 +365,8 @@ export function TopStoresTable({ stores, inactiveStores, networkReturnRate }: To
           })}
         </tbody>
       </table>
+      </div>
+      </div>
 
       {/* "Ver tiendas inactivas" toggle + collapsible list */}
       {inactiveCount > 0 && (

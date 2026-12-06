@@ -93,8 +93,8 @@ function PeriodCard({ period, format = "eur" }: PeriodCardProps) {
 
       {/* Value */}
       <div
+        className="home-period-value"
         style={{
-          fontSize: 28,
           fontWeight: 700,
           letterSpacing: "-0.02em",
           lineHeight: 1,
@@ -173,12 +173,12 @@ export function PeriodGrid({
   format = "eur",
 }: PeriodGridProps) {
   return (
-    <section style={{ padding: "0 24px 18px" }} data-testid="period-grid">
+    <section className="home-section" data-testid="period-grid">
       <SectionHeader title={title} subtitle={subtitle} />
       <div
+        className="home-period-grid"
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(4, 1fr)",
           gap: 12,
           marginTop: 12,
         }}

@@ -238,6 +238,79 @@ body {
   }
 }
 
+/* ------------------------------------------------------------
+   Home (/inicio). Every block was laid out for desktop only: the hero's
+   two-column grid, the 4-up period cards and the 4-up operations row kept
+   their columns at 390px and pushed the page sideways. Static literals per
+   breakpoint, so they live here (D-044 rule 3), not in inline styles.
+   ------------------------------------------------------------ */
+.home-header {
+  padding: 24px 24px 18px;
+}
+.home-section {
+  padding: 0 24px 18px;
+}
+.home-hero {
+  margin: 0 24px 18px;
+  padding: 24px;
+  grid-template-columns: minmax(280px, 1fr) 2.4fr;
+  gap: 32px;
+}
+.home-footer {
+  margin: 0 24px 24px;
+}
+.home-period-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.home-period-value {
+  font-size: 28px;
+}
+/* --ops-cols is set inline from the metric count. */
+.home-ops-grid {
+  grid-template-columns: repeat(var(--ops-cols, 4), minmax(0, 1fr));
+}
+.home-ops-grid > .home-ops-cell:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+
+@media (max-width: 767.98px) {
+  .home-header {
+    padding: 16px var(--pad-x, 12px) 14px;
+  }
+  .home-section {
+    padding-left: var(--pad-x, 12px);
+    padding-right: var(--pad-x, 12px);
+  }
+  .home-hero {
+    margin: 0 var(--pad-x, 12px) 18px;
+    padding: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .home-footer {
+    margin: 0 var(--pad-x, 12px) 24px;
+  }
+  .home-period-grid,
+  .home-ops-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Half-width cards: a seven-digit YTD figure at 28px overran its card. */
+  .home-period-value {
+    font-size: 22px;
+  }
+  /* Two per row: only the left cell of each row keeps its divider, and
+     every row after the first gets a top one. */
+  .home-ops-grid > .home-ops-cell:not(:last-child) {
+    border-right: none;
+  }
+  .home-ops-grid > .home-ops-cell:nth-child(odd):not(:last-child) {
+    border-right: 1px solid var(--border);
+  }
+  .home-ops-grid > .home-ops-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+}
+
 /* app/paneles/page.tsx's root shell. */
 .paneles-page {
   padding: 24px 20px;

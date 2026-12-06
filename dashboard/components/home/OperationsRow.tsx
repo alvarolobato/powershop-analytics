@@ -28,18 +28,19 @@ function formatMetricValue(metric: Metric): string {
 
 interface MetricCellProps {
   metric: Metric;
-  isLast: boolean;
 }
 
-function MetricCell({ metric, isLast }: MetricCellProps) {
+/** Dividers between cells come from `.home-ops-cell` in globals.css: they
+ *  depend on how many cells fit per row, which changes at `md`. */
+function MetricCell({ metric }: MetricCellProps) {
   return (
     <div
+      className="home-ops-cell"
       style={{
         padding: 16,
         display: "flex",
         flexDirection: "column",
         gap: 6,
-        borderRight: isLast ? "none" : "1px solid var(--border)",
       }}
       data-testid={`metric-cell-${metric.id}`}
     >
@@ -176,13 +177,11 @@ export function OperationsRow({
 
       {/* Metrics grid */}
       <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: `repeat(${metrics.length}, 1fr)`,
-        }}
+        className="home-ops-grid"
+        style={{ display: "grid", ["--ops-cols" as string]: metrics.length }}
       >
-        {metrics.map((m, i) => (
-          <MetricCell key={m.id} metric={m} isLast={i === metrics.length - 1} />
+        {metrics.map((m) => (
+          <MetricCell key={m.id} metric={m} />
         ))}
       </div>
     </div>
