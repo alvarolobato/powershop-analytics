@@ -91,6 +91,11 @@ export function TopStoresTable({ stores, inactiveStores, networkReturnRate }: To
         </a>
       </div>
 
+      {/* 12 fixed columns don't fit a phone: below `md` the grid gets a
+          min-width (globals.css) and scrolls sideways inside the card
+          instead of pushing the whole page wider. Desktop is unchanged. */}
+      <div style={{ overflowX: "auto" }} data-testid="top-stores-scroll">
+      <div className="home-stores-inner">
       {/* Table headers */}
       <div
         style={{
@@ -359,6 +364,8 @@ export function TopStoresTable({ stores, inactiveStores, networkReturnRate }: To
           })}
         </tbody>
       </table>
+      </div>
+      </div>
 
       {/* "Ver tiendas inactivas" toggle + collapsible list */}
       {inactiveCount > 0 && (

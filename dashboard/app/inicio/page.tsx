@@ -121,8 +121,8 @@ export default function InicioPage() {
       {/* Page header                                                       */}
       {/* ──────────────────────────────────────────────────────────────── */}
       <div
+        className="home-header"
         style={{
-          padding: "24px 24px 18px",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "flex-end",
@@ -281,9 +281,9 @@ export default function InicioPage() {
       {/* Loading skeleton                                                  */}
       {/* ──────────────────────────────────────────────────────────────── */}
       {loading && (
-        <div style={{ padding: "0 24px", display: "flex", flexDirection: "column", gap: 18 }}>
+        <div className="home-section" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
           <SkeletonBlock height={200} />
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12 }}>
+          <div className="home-period-grid" style={{ display: "grid", gap: 12 }}>
             {[0, 1, 2, 3].map((i) => <SkeletonBlock key={i} height={168} />)}
           </div>
           <SkeletonBlock height={120} />
@@ -325,7 +325,7 @@ export default function InicioPage() {
 
           {/* Daily trend (full width) */}
           <section
-            style={{ padding: "0 24px 18px" }}
+            className="home-section"
             data-testid="trend-row"
           >
             <DailyTrendChart dailyTrend={data.dailyTrend} asOf={data.asOf} />
@@ -333,7 +333,8 @@ export default function InicioPage() {
 
           {/* Retail ops */}
           <section
-            style={{ padding: "0 24px 18px", display: "grid", gap: 18 }}
+            className="home-section"
+            style={{ display: "grid", gap: 18 }}
             data-testid="operations-section"
           >
             <OperationsRow
@@ -345,7 +346,7 @@ export default function InicioPage() {
           </section>
 
           {/* All stores */}
-          <section style={{ padding: "0 24px 18px" }} data-testid="top-stores-section">
+          <section className="home-section" data-testid="top-stores-section">
             <TopStoresTable
               stores={data.topStores}
               inactiveStores={data.inactiveStores}
