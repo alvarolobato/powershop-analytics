@@ -260,14 +260,14 @@ body {
   margin: 0 24px 24px;
 }
 .home-period-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, 1fr);
 }
 .home-period-value {
   font-size: 28px;
 }
 /* --ops-cols is set inline from the metric count. */
 .home-ops-grid {
-  grid-template-columns: repeat(var(--ops-cols, 4), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--ops-cols, 4), 1fr);
 }
 .home-ops-grid > .home-ops-cell:not(:last-child) {
   border-right: 1px solid var(--border);
@@ -293,6 +293,11 @@ body {
   .home-period-grid,
   .home-ops-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* Fixed columns + gaps + row padding come to ~970px; the rest is the
+     store name. Phone only: on desktop the name column shrinks as before. */
+  .home-stores-inner {
+    min-width: 1120px;
   }
   /* Half-width cards: a seven-digit YTD figure at 28px overran its card. */
   .home-period-value {
