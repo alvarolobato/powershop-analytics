@@ -439,7 +439,7 @@ Once [#721](https://github.com/alvarolobato/powershop-analytics/issues/721) Phas
 
 ## TLS / reverse proxy
 
-The stack binds ports to `0.0.0.0` (default) or a specific IP (configurable via `HOST_BIND` in `.env`). Services are:
+The stack binds ports to `0.0.0.0` (default) or a specific IP (configurable via `HOST_BIND` in `.env`). PostgreSQL is the exception: it is published on `127.0.0.1` only, unless `POSTGRES_BIND` is set in `.env`. Services are:
 
 - WrenAI UI: port `HOST_PORT` (default 3000)
 - Dashboard: port `DASHBOARD_PORT` (default 4000)
